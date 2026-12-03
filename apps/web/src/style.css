@@ -317,6 +317,24 @@ button:focus-visible { outline: 2px solid var(--warm); outline-offset: 3px; }
   pointer-events: none;
 }
 
+.agent-hint {
+  position: absolute;
+  max-width: 156px;
+  padding: 5px 10px;
+  overflow: hidden;
+  translate: -50% calc(-100% - 7px);
+  border: 1px solid #dfbc7c78;
+  border-radius: 7px;
+  background: #121a22ed;
+  box-shadow: 0 6px 16px #040a10a0;
+  color: #ffe4b8;
+  font-size: .82rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 .placement-form {
   position: absolute;
   z-index: 1;

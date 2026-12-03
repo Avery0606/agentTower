@@ -1,10 +1,11 @@
 import * as THREE from 'three'
-import { samePlacement, type PlacementTarget } from '../tower/officeFloor'
+import { samePlacement, type AgentPlacementTarget, type PlacementTarget } from '../tower/officeFloor'
 
 interface FloorHit {
   floor: number
   opensDirectory: boolean
   placement: PlacementTarget | null
+  agent: AgentPlacementTarget | null
 }
 
 interface PressedFloor {
@@ -19,11 +20,14 @@ interface TowerPointerOptions {
   pickableMeshes(): THREE.Mesh[]
   canOpenDirectory(id: number): boolean
   placementAt(id: number, position: THREE.Vector3): PlacementTarget | null
+  agentAt(id: number, position: THREE.Vector3, meshSlotId?: number): AgentPlacementTarget | null
   onOrbit(): void
   onSelect(id: number): void
   onHover(id: number | null): void
   onPlacementHover(target: PlacementTarget | null): void
+  onAgentHover(target: AgentPlacementTarget | null): void
   onActivate(target: PlacementTarget): void
+  onAgentActivate(target: AgentPlacementTarget): void
   onOpenDirectory?(): void
 }
 
@@ -34,6 +38,7 @@ export class TowerPointer {
   private pressed: PressedFloor | null = null
   private hoveredFloor: number | null = null
   private hoveredPlacement: PlacementTarget | null = null
+  private hoveredAgent: AgentPlacementTarget | null = null
   private overDirectory = false
 
   constructor(
@@ -87,8 +92,9 @@ export class TowerPointer {
     this.reportHover(event.pointerType === 'touch' ? null : hit)
 
     if (!hit || pressed.dragged || pressed.hit?.floor !== hit.floor || pressed.hit.opensDirectory !== hit.opensDirectory
-      || !samePlacement(pressed.hit.placement, hit.placement)) return
+      || !samePlacement(pressed.hit.placement, hit.placement) || !samePlacement(pressed.hit.agent, hit.agent)) return
     if (hit.opensDirectory) this.options.onOpenDirectory?.()
+    else if (hit.agent) this.options.onAgentActivate(hit.agent)
     else if (hit.placement) this.options.onActivate(hit.placement)
     else this.options.onSelect(hit.floor)
   }
@@ -113,10 +119,13 @@ export class TowerPointer {
     const { object, point } = hit
     const floor = object.userData.floorId as number
     const elevator = object.userData.action === 'floor-directory'
+    const meshSlotId: unknown = object.userData.agentSlotId
+    const agent = elevator ? null : this.options.agentAt(floor, point, typeof meshSlotId === 'number' ? meshSlotId : undefined)
     return {
       floor,
       opensDirectory: elevator && this.options.canOpenDirectory(floor),
-      placement: elevator ? null : this.options.placementAt(floor, point),
+      placement: elevator || agent || typeof meshSlotId === 'number' ? null : this.options.placementAt(floor, point),
+      agent,
     }
   }
 
@@ -136,6 +145,11 @@ export class TowerPointer {
     if (!samePlacement(this.hoveredPlacement, placement)) {
       this.hoveredPlacement = placement
       this.options.onPlacementHover(placement)
+    }
+    const agent = hit?.agent ?? null
+    if (!samePlacement(this.hoveredAgent, agent)) {
+      this.hoveredAgent = agent
+      this.options.onAgentHover(agent)
     }
   }
 }

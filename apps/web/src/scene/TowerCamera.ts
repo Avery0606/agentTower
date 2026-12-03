@@ -32,6 +32,8 @@ export class TowerCamera {
   private mode: TowerViewMode = 'floor'
   private alignOrbit = false
   private frameOffset = 0.155
+  private sideOffset = 0
+  private workspaceOpen = false
   private fitDistance = 20
   private desiredDistance: number | null = null
   private desiredCenterY = 0
@@ -72,6 +74,10 @@ export class TowerCamera {
     this.controls.enableDamping = !enabled
   }
 
+  setWorkspaceOpen(open: boolean) {
+    this.workspaceOpen = open
+  }
+
   setTowerHeight(height: number) {
     this.camera.far = Math.max(700, height * 5 + 400)
     this.camera.updateProjectionMatrix()
@@ -95,6 +101,7 @@ export class TowerCamera {
       this.camera.position.copy(this.controls.target).addScaledVector(direction, this.fitDistance)
       this.controls.update()
       this.frameOffset = this.frameOffsetForView()
+      this.sideOffset = this.sideOffsetForView()
       this.applyViewOffset()
       this.handOverOrbit()
     }
@@ -129,9 +136,10 @@ export class TowerCamera {
     this.orbit.setFromVector3(this.offset.subVectors(this.camera.position, this.controls.target))
 
     const wantedOffset = this.frameOffsetForView()
-    if (this.frameOffset !== wantedOffset) {
-      this.frameOffset = THREE.MathUtils.lerp(this.frameOffset, wantedOffset, ease)
-      if (Math.abs(this.frameOffset - wantedOffset) < 0.0005) this.frameOffset = wantedOffset
+    const wantedSideOffset = this.sideOffsetForView()
+    if (this.frameOffset !== wantedOffset || this.sideOffset !== wantedSideOffset) {
+      this.frameOffset = this.easeOffset(this.frameOffset, wantedOffset, ease)
+      this.sideOffset = this.easeOffset(this.sideOffset, wantedSideOffset, ease)
       this.applyViewOffset()
     }
 
@@ -194,12 +202,28 @@ export class TowerCamera {
 
   private frameOffsetForView() {
     if (this.mode === 'tower') return 0.045
-    return this.width < 640 ? 0.105 : 0.155
+    const base = this.width < 640 ? 0.105 : 0.155
+    return this.workspaceOpen && this.workspaceIsSheet() ? base + 0.135 : base
+  }
+
+  private sideOffsetForView() {
+    return this.mode === 'floor' && this.workspaceOpen && !this.workspaceIsSheet() ? 0.115 : 0
+  }
+
+  private workspaceIsSheet() {
+    return this.width <= 760 || this.height <= 510
+  }
+
+  private easeOffset(current: number, desired: number, ease: number) {
+    const next = THREE.MathUtils.lerp(current, desired, ease)
+    return Math.abs(next - desired) < 0.0005 ? desired : next
   }
 
   private applyViewOffset() {
-    // 保留画布底部的电梯控件空间。
-    this.camera.setViewOffset(this.width, this.height, 0, this.height * this.frameOffset, this.width, this.height)
+    // 给电梯控件和对话面板留出空间，保持当前镜头方向。
+    this.camera.setViewOffset(
+      this.width, this.height, this.width * this.sideOffset, this.height * this.frameOffset, this.width, this.height,
+    )
   }
 
   private measureFit(shotDirection: THREE.Vector3, { mode, floorLevel, towerHeight }: Framing) {

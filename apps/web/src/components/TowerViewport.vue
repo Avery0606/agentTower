@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { createTowerScene, type TowerViewMode } from '../scene/createTowerScene'
 import { OFFICE_SLOTS } from '../scene/workstations/officeSlots'
-import { samePlacement, type OfficeFloor, type PlacementTarget } from '../tower/officeFloor'
+import { samePlacement, type AgentPlacementTarget, type OfficeFloor, type PlacementTarget } from '../tower/officeFloor'
 import { formatFloorNumber } from '../tower/useTowerFloors'
 
 const props = defineProps<{
@@ -11,6 +11,7 @@ const props = defineProps<{
   hoveredFloor: number | null
   placement: PlacementTarget | null
   placementError: string
+  activeAgent: AgentPlacementTarget | null
   view: TowerViewMode
 }>()
 
@@ -19,6 +20,8 @@ const emit = defineEmits<{
   hover: [id: number | null]
   openDirectory: []
   activate: [target: PlacementTarget]
+  activateAgent: [target: AgentPlacementTarget]
+  closeAgent: []
   cancelPlacement: []
   commitPlacement: [name: string]
 }>()
@@ -29,21 +32,31 @@ const unavailable = ref(false)
 const labelId = computed(() => props.view === 'tower' ? props.hoveredFloor ?? props.selectedFloor : null)
 const label = ref<HTMLElement | null>(null)
 const placementHint = ref<HTMLElement | null>(null)
+const agentHint = ref<HTMLElement | null>(null)
 const placementForm = ref<HTMLFormElement | null>(null)
 const nameInput = ref<HTMLInputElement | null>(null)
 const draftName = ref('')
-const keyboardTarget = shallowRef<PlacementTarget | null>(null)
-const lockedTarget = computed(() => props.placement ?? keyboardTarget.value)
+const keyboardTarget = shallowRef<AgentPlacementTarget | null>(null)
 const selectedTeam = computed(() => props.floors.find(({ id }) => id === props.selectedFloor)?.team ?? null)
-const emptySlots = computed(() => {
-  const team = selectedTeam.value
-  return team ? OFFICE_SLOTS.filter(({ id }) => !team.agents.some(({ slotId }) => slotId === id)) : []
+const agentsBySlot = computed(() => new Map(selectedTeam.value?.agents.map((agent) => [agent.slotId, agent])))
+const keyboardAgent = computed(() => {
+  const target = keyboardTarget.value
+  return target && agentsBySlot.value.has(target.slotId) ? target : null
 })
+const lockedTarget = computed(() => props.placement ?? (keyboardAgent.value ? null : keyboardTarget.value))
+const highlightedAgent = computed(() => keyboardAgent.value ?? props.activeAgent)
 const keyboardHint = computed(() => {
+  if (props.view === 'tower') return '大楼全景。使用底部楼层按钮切换到办公楼层。'
   const team = selectedTeam.value
   if (!team) return '当前楼层为空，按回车新建团队。'
   return team.name + '，' + team.agents.length + ' 位 Agent。'
-    + (emptySlots.value.length ? '使用方向键选择空工位，按回车新建 Agent。' : '办公区工位已满。')
+    + '使用方向键选择工位，按回车打开对话或新建 Agent。'
+})
+const keyboardAnnouncement = computed(() => {
+  const target = keyboardTarget.value
+  if (!target) return ''
+  const name = agentsBySlot.value.get(target.slotId)?.name
+  return name ? name + '，打开对话' : '工位 ' + target.slotId + '，新建 Agent'
 })
 let tower: ReturnType<typeof createTowerScene> | undefined
 const lastProjection = { target: null as PlacementTarget | null, x: 0, y: 0, visible: false }
@@ -79,11 +92,30 @@ function projectPlacement(target: PlacementTarget | null, x: number, y: number, 
   form.style.top = Math.max(minY, Math.min(surface.clientHeight - 80, y - 15)) + 'px'
 }
 
+function projectAgent(target: AgentPlacementTarget | null, x: number, y: number, visible: boolean) {
+  const hint = agentHint.value
+  const surface = host.value
+  if (!hint || !surface) return
+  const agent = target?.floorId === props.selectedFloor ? agentsBySlot.value.get(target.slotId) : undefined
+  hint.hidden = !agent || !visible || props.placement !== null || samePlacement(props.activeAgent, target)
+  if (hint.hidden || !agent) return
+
+  if (hint.textContent !== agent.name) hint.textContent = agent.name
+  const sidePadding = 84
+  hint.style.left = Math.max(sidePadding, Math.min(surface.clientWidth - sidePadding, x)) + 'px'
+  hint.style.top = Math.max(38, y) + 'px'
+}
+
 function onSceneKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && props.activeAgent) {
+    event.preventDefault()
+    emit('closeAgent')
+    return
+  }
   const activate = event.key === 'Enter' || event.key === ' '
   const offset = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1
     : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 0
-  if (props.placement || (!activate && !offset)) return
+  if (props.placement || props.view !== 'floor' || (!activate && !offset)) return
 
   const floorId = props.selectedFloor
   if (!selectedTeam.value) {
@@ -93,17 +125,16 @@ function onSceneKey(event: KeyboardEvent) {
     return
   }
 
-  const openSlots = emptySlots.value
-  if (!openSlots.length) return
   event.preventDefault()
   const current = keyboardTarget.value
-  const index = current?.kind === 'agent' ? openSlots.findIndex(({ id }) => id === current.slotId) : -1
-  const next = index < 0 ? (offset < 0 ? openSlots.length - 1 : 0)
-    : (index + offset + openSlots.length) % openSlots.length
-  const target: PlacementTarget = { kind: 'agent', floorId, slotId: openSlots[next].id }
+  const count = OFFICE_SLOTS.length
+  const index = current ? OFFICE_SLOTS.findIndex(({ id }) => id === current.slotId) : -1
+  const next = index < 0 ? (offset < 0 ? count - 1 : 0) : (index + offset + count) % count
+  const target: AgentPlacementTarget = { kind: 'agent', floorId, slotId: OFFICE_SLOTS[next].id }
 
-  if (activate) emit('activate', target)
-  else keyboardTarget.value = target
+  if (!activate) keyboardTarget.value = target
+  else if (agentsBySlot.value.has(target.slotId)) emit('activateAgent', target)
+  else emit('activate', target)
 }
 
 onMounted(() => {
@@ -116,6 +147,8 @@ onMounted(() => {
       onOpenDirectory: () => emit('openDirectory'),
       onActivate: (target) => emit('activate', target),
       onPlacementPosition: projectPlacement,
+      onAgentActivate: (target) => emit('activateAgent', target),
+      onAgentPosition: projectAgent,
       onLabelPosition(id, x, y, visible) {
         const element = label.value
         if (!element || id !== labelId.value) return
@@ -129,6 +162,8 @@ onMounted(() => {
     tower.setHoveredFloor(props.hoveredFloor)
     tower.setView(props.view)
     tower.setPlacementTarget(lockedTarget.value)
+    tower.setActiveAgent(highlightedAgent.value)
+    tower.setWorkspaceOpen(props.activeAgent !== null)
   } catch {
     tower?.dispose()
     tower = undefined
@@ -141,9 +176,14 @@ watch(() => props.selectedFloor, (id) => {
   keyboardTarget.value = null
   tower?.setSelection(id)
 }, { flush: 'post' })
-watch(() => props.view, (mode) => tower?.setView(mode), { flush: 'post' })
+watch(() => props.view, (mode) => {
+  keyboardTarget.value = null
+  tower?.setView(mode)
+}, { flush: 'post' })
 watch(() => props.hoveredFloor, (id) => tower?.setHoveredFloor(id))
 watch(lockedTarget, (target) => tower?.setPlacementTarget(target), { flush: 'post' })
+watch(highlightedAgent, (target) => tower?.setActiveAgent(target), { flush: 'post' })
+watch(() => props.activeAgent !== null, (open) => tower?.setWorkspaceOpen(open), { flush: 'post' })
 watch(() => props.placementError, (error) => {
   if (error) nameInput.value?.focus({ preventScroll: true })
 }, { flush: 'post' })
@@ -162,6 +202,11 @@ onBeforeUnmount(() => tower?.dispose())
 defineExpose({
   zoom: (direction: 1 | -1) => tower?.zoom(direction),
   resetView: () => tower?.resetView(),
+  focusAgent: (target: AgentPlacementTarget) => {
+    if (props.selectedFloor !== target.floorId || props.view !== 'floor') return
+    viewport.value?.focus({ preventScroll: true })
+    keyboardTarget.value = target
+  },
 })
 </script>
 
@@ -181,6 +226,7 @@ defineExpose({
     </span>
 
     <span ref="placementHint" class="placement-hint" lang="zh-CN" aria-hidden="true" hidden></span>
+    <span ref="agentHint" class="agent-hint" aria-hidden="true" hidden></span>
     <form
       v-if="placement"
       :key="placement.kind + placement.floorId + (placement.kind === 'agent' ? '-' + placement.slotId : '')"
@@ -210,6 +256,7 @@ defineExpose({
     </form>
 
     <p id="tower-keyboard-hint" class="sr-only" lang="zh-CN">{{ keyboardHint }}</p>
+    <p class="sr-only" lang="zh-CN" role="status">{{ keyboardAnnouncement }}</p>
     <p v-if="unavailable" class="scene-fallback" role="status">3D view unavailable in this browser.</p>
   </section>
 </template>

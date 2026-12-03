@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { OfficeFloor, PlacementTarget } from '../tower/officeFloor'
+import type { AgentPlacementTarget, OfficeFloor, PlacementTarget } from '../tower/officeFloor'
 import { disposeObjects } from './disposeObjects'
 import { FLOOR_DEPTH, FLOOR_WIDTH } from './floorDimensions'
 import { TowerCamera, type TowerViewMode } from './TowerCamera'
@@ -16,6 +16,8 @@ interface TowerSceneOptions {
   onLabelPosition(id: number, x: number, y: number, visible: boolean): void
   onActivate(target: PlacementTarget): void
   onPlacementPosition(target: PlacementTarget | null, x: number, y: number, visible: boolean): void
+  onAgentActivate(target: AgentPlacementTarget): void
+  onAgentPosition(target: AgentPlacementTarget | null, x: number, y: number, visible: boolean): void
   onOpenDirectory?(): void
 }
 
@@ -41,6 +43,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
   let hoveredFloor: number | null = null
   let hoveredPlacement: PlacementTarget | null = null
   let lockedPlacement: PlacementTarget | null = null
+  let hoveredAgent: AgentPlacementTarget | null = null
+  let activeAgent: AgentPlacementTarget | null = null
   let towerRevealed = false
   let hasFramed = false
   let frameId = 0
@@ -52,6 +56,7 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     pickableMeshes: () => floors.pickableMeshes,
     canOpenDirectory: (id) => viewMode === 'floor' && floors.getActiveLevel(id) === floors.getActiveLevel(selectedFloor),
     placementAt: (id, point) => floors.placementAt(id, point, viewMode === 'floor' && id === selectedFloor),
+    agentAt: (id, point, meshSlotId) => viewMode === 'floor' && id === selectedFloor ? floors.agentAt(id, point, meshSlotId) : null,
     onOrbit: () => towerCamera.handOverOrbit(),
     onSelect: (id) => options.onSelect(id),
     onHover: (id) => {
@@ -61,6 +66,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     onOpenDirectory: () => options.onOpenDirectory?.(),
     onPlacementHover: (target) => { hoveredPlacement = target },
     onActivate: (target) => options.onActivate(target),
+    onAgentHover: (target) => { hoveredAgent = target },
+    onAgentActivate: (target) => options.onAgentActivate(target),
   })
 
   const cameraRight = new THREE.Vector3()
@@ -147,6 +154,27 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     )
   }
 
+  function placeAgent(target: AgentPlacementTarget | null) {
+    const anchor = target && floors.getAgentAnchor(target)
+    if (!anchor) {
+      options.onAgentPosition(null, 0, 0, false)
+      return
+    }
+
+    anchor.getWorldPosition(projected).project(camera)
+    const visible = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1
+    options.onAgentPosition(
+      target,
+      (projected.x + 1) * towerCamera.viewportWidth / 2,
+      (1 - projected.y) * towerCamera.viewportHeight / 2,
+      visible,
+    )
+  }
+
+  function agentOnSelectedFloor(target: AgentPlacementTarget | null) {
+    return viewMode === 'floor' && target?.floorId === selectedFloor ? target : null
+  }
+
   function animate(time: number) {
     const deltaSeconds = Math.min((time - previousTime) / 1000, 0.05)
     previousTime = time
@@ -164,6 +192,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
 
     const candidate = lockedPlacement ?? hoveredPlacement
     const placement = candidate && floors.isPlacementAvailable(candidate) ? candidate : null
+    const focusedAgent = agentOnSelectedFloor(activeAgent)
+    const pointedAgent = agentOnSelectedFloor(hoveredAgent)
     const shadowMoved = floors.update({
       deltaSeconds,
       elapsedSeconds: time / 1000,
@@ -173,11 +203,14 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
       selectedFloor,
       hoveredFloor,
       placement,
+      activeAgent: focusedAgent,
+      hoveredAgent: pointedAgent,
     })
     if (shadowMoved) environment.invalidateShadows()
     renderer.render(scene, camera)
     placeLabel()
     placeAction(placement)
+    placeAgent(pointedAgent ?? focusedAgent)
     frameId = requestAnimationFrame(animate)
   }
 
@@ -250,6 +283,13 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     },
     setPlacementTarget(target: PlacementTarget | null) {
       lockedPlacement = target
+    },
+    setActiveAgent(target: AgentPlacementTarget | null) {
+      activeAgent = target
+    },
+    setWorkspaceOpen(open: boolean) {
+      towerCamera.setWorkspaceOpen(open)
+      pointer.clearHover()
     },
     zoom(direction: 1 | -1) {
       towerCamera.zoom(direction)
