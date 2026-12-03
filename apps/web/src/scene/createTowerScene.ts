@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { AgentPlacementTarget, OfficeFloor, PlacementTarget } from '../tower/officeFloor'
+import { samePlacement, type AgentPlacementTarget, type OfficeFloor, type PlacementTarget } from '../tower/officeFloor'
 import { disposeObjects } from './disposeObjects'
 import { FLOOR_DEPTH, FLOOR_WIDTH } from './floorDimensions'
 import { TowerCamera, type TowerViewMode } from './TowerCamera'
@@ -47,8 +47,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
   let activeAgent: AgentPlacementTarget | null = null
   let towerRevealed = false
   let hasFramed = false
-  let frameId = 0
-  let previousTime = performance.now()
+  let frameId: number | null = null
+  let previousTime: number | null = null
   let observer: ResizeObserver | undefined
   let disposed = false
 
@@ -60,13 +60,19 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     onOrbit: () => towerCamera.handOverOrbit(),
     onSelect: (id) => options.onSelect(id),
     onHover: (id) => {
-      hoveredFloor = id
+      setHoveredFloor(id)
       options.onHover(id)
     },
     onOpenDirectory: () => options.onOpenDirectory?.(),
-    onPlacementHover: (target) => { hoveredPlacement = target },
+    onPlacementHover: (target) => {
+      hoveredPlacement = target
+      requestRender()
+    },
     onActivate: (target) => options.onActivate(target),
-    onAgentHover: (target) => { hoveredAgent = target },
+    onAgentHover: (target) => {
+      hoveredAgent = target
+      requestRender()
+    },
     onAgentActivate: (target) => options.onAgentActivate(target),
   })
 
@@ -97,6 +103,7 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     if (!towerCamera.resize(width, height, hasFramed ? framing() : undefined)) return
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75))
     renderer.setSize(width, height, false)
+    requestRender()
   }
 
   function placeLabel() {
@@ -175,28 +182,35 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     return viewMode === 'floor' && target?.floorId === selectedFloor ? target : null
   }
 
-  function animate(time: number) {
-    const deltaSeconds = Math.min((time - previousTime) / 1000, 0.05)
+  function requestRender() {
+    if (!disposed && frameId === null) frameId = requestAnimationFrame(renderFrame)
+  }
+
+  function setHoveredFloor(id: number | null) {
+    if (hoveredFloor === id) return
+    hoveredFloor = id
+    requestRender()
+  }
+
+  function renderFrame(time: number) {
+    const deltaSeconds = previousTime === null ? 1 / 60 : Math.min((time - previousTime) / 1000, 0.05)
     previousTime = time
     if (!hasFramed && floors.count > 0) {
       hasFramed = true
       frameView(true)
     }
-    if (hasFramed) {
-      towerCamera.update(deltaSeconds)
-      if (viewMode === 'tower' && !towerRevealed && towerCamera.canRevealTower) {
-        towerRevealed = true
-        updateVisibility()
-      }
+    const cameraMoving = hasFramed && towerCamera.update(deltaSeconds)
+    if (hasFramed && viewMode === 'tower' && !towerRevealed && towerCamera.canRevealTower) {
+      towerRevealed = true
+      updateVisibility()
     }
 
     const candidate = lockedPlacement ?? hoveredPlacement
     const placement = candidate && floors.isPlacementAvailable(candidate) ? candidate : null
     const focusedAgent = agentOnSelectedFloor(activeAgent)
     const pointedAgent = agentOnSelectedFloor(hoveredAgent)
-    const shadowMoved = floors.update({
+    const { animating, shadowChanged } = floors.update({
       deltaSeconds,
-      elapsedSeconds: time / 1000,
       reducedMotion: motionPreference.matches,
       wholeView: viewMode === 'tower',
       cameraCenterY: towerCamera.centerY,
@@ -206,24 +220,33 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
       activeAgent: focusedAgent,
       hoveredAgent: pointedAgent,
     })
-    if (shadowMoved) environment.invalidateShadows()
+    if (shadowChanged) environment.invalidateShadows()
     renderer.render(scene, camera)
     placeLabel()
     placeAction(placement)
     placeAgent(pointedAgent ?? focusedAgent)
-    frameId = requestAnimationFrame(animate)
+    frameId = null
+    if (cameraMoving || animating) requestRender()
+    else previousTime = null
   }
 
   function onMotionChange() {
     towerCamera.setReducedMotion(motionPreference.matches)
+    requestRender()
+  }
+
+  function onContextRestored() {
+    environment.invalidateShadows()
+    requestRender()
   }
 
   function dispose() {
     if (disposed) return
     disposed = true
-    cancelAnimationFrame(frameId)
+    if (frameId !== null) cancelAnimationFrame(frameId)
     observer?.disconnect()
     motionPreference.removeEventListener('change', onMotionChange)
+    canvas.removeEventListener('webglcontextrestored', onContextRestored)
     pointer.dispose()
     towerCamera.dispose()
     disposeObjects(scene)
@@ -236,14 +259,15 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     canvas.setAttribute('aria-hidden', 'true')
     host.appendChild(canvas)
     // OrbitControls 监听画布所在文档的组合键，连接时画布需要已挂载。
-    towerCamera.connect(canvas)
+    towerCamera.connect(canvas, requestRender)
     pointer.connect()
+    canvas.addEventListener('webglcontextrestored', onContextRestored)
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75))
     observer = new ResizeObserver(resize)
     observer.observe(host)
     motionPreference.addEventListener('change', onMotionChange)
     resize()
-    frameId = requestAnimationFrame(animate)
+    requestRender()
   } catch (error) {
     dispose()
     throw error
@@ -260,6 +284,7 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
 
       if (hasFramed && viewMode === 'tower' && previousHeight !== height) frameView()
       else updateVisibility()
+      requestRender()
     },
     setSelection(id: number | null) {
       if (selectedFloor === id) return
@@ -270,6 +295,7 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
         updateVisibility()
         pointer.clearHover()
       }
+      requestRender()
     },
     setView(mode: TowerViewMode) {
       if (mode === viewMode) return
@@ -277,25 +303,32 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
       towerRevealed = false
       pointer.clearHover()
       if (hasFramed) frameView()
+      requestRender()
     },
-    setHoveredFloor(id: number | null) {
-      hoveredFloor = id
-    },
+    setHoveredFloor,
     setPlacementTarget(target: PlacementTarget | null) {
+      if (samePlacement(lockedPlacement, target)) return
       lockedPlacement = target
+      requestRender()
     },
     setActiveAgent(target: AgentPlacementTarget | null) {
+      if (samePlacement(activeAgent, target)) return
       activeAgent = target
+      requestRender()
     },
     setWorkspaceOpen(open: boolean) {
       towerCamera.setWorkspaceOpen(open)
       pointer.clearHover()
+      requestRender()
     },
     zoom(direction: 1 | -1) {
       towerCamera.zoom(direction)
+      requestRender()
     },
     resetView() {
-      if (hasFramed) frameView()
+      if (!hasFramed) return
+      frameView()
+      requestRender()
     },
     dispose,
   }

@@ -14,6 +14,7 @@ const edgeLooks = {
   hovered: { color: 0xf0ce88, emissive: 0xf5b962, intensity: 1.14 },
   selected: { color: 0xe2bc7b, emissive: 0xefb76d, intensity: 0.92 },
 }
+const HIGHLIGHT_DURATION = 0.4
 
 export function createFloor() {
   const group = new THREE.Group()
@@ -55,6 +56,8 @@ export function createFloor() {
     depthWrite: false,
   })
   let contextScale = 1
+  let highlightState: FloorHighlight = 'idle'
+  let highlightRemaining = HIGHLIGHT_DURATION
   const targetEdgeColor = new THREE.Color()
   const targetEmissive = new THREE.Color()
   const finishes = [concrete, stone, joints, frame, brushedMetal, elevatorDoors, recess, brass, warmLight, glass]
@@ -191,14 +194,21 @@ export function createFloor() {
     box([0.042, 0.02, span - 0.17], [x, 2.265, z + 0.03], warmLight)
   }
 
-  function setHighlight(state: FloorHighlight, deltaSeconds: number, elapsedSeconds: number, reducedMotion: boolean) {
+  function setHighlight(state: FloorHighlight, deltaSeconds: number, reducedMotion: boolean) {
+    if (state !== highlightState) {
+      highlightState = state
+      highlightRemaining = HIGHLIGHT_DURATION
+    }
+    if (highlightRemaining === 0) return false
+
+    highlightRemaining = reducedMotion ? 0 : Math.max(0, highlightRemaining - deltaSeconds)
     const appearance = edgeLooks[state]
     const scale = state === 'hovered' ? 1 : contextScale
-    const blend = reducedMotion ? 1 : 1 - Math.exp(-18 * deltaSeconds)
-    const shimmer = !reducedMotion && state !== 'idle' ? Math.sin(elapsedSeconds * 2.3) * 0.06 : 0
+    const blend = highlightRemaining === 0 ? 1 : 1 - Math.exp(-18 * deltaSeconds)
     edge.color.lerp(targetEdgeColor.setHex(appearance.color).multiplyScalar(scale), blend)
     edge.emissive.lerp(targetEmissive.setHex(appearance.emissive).multiplyScalar(scale), blend)
-    edge.emissiveIntensity = THREE.MathUtils.lerp(edge.emissiveIntensity, appearance.intensity + shimmer, blend)
+    edge.emissiveIntensity = THREE.MathUtils.lerp(edge.emissiveIntensity, appearance.intensity, blend)
+    return highlightRemaining > 0
   }
 
   function setContext(context: boolean) {
@@ -206,6 +216,7 @@ export function createFloor() {
     if (contextScale === scale) return
 
     contextScale = scale
+    if (highlightState !== 'hovered') highlightRemaining = HIGHLIGHT_DURATION
     for (const { material, color } of finishes) material.color.copy(color).multiplyScalar(scale)
     glass.emissiveIntensity = 0.4 * scale
     updateReveal()
@@ -273,15 +284,17 @@ export function createFloor() {
   }
 
   function updateOccupancy(deltaSeconds: number, reducedMotion: boolean) {
+    let revealing = false
     if (reveal < 1) {
       reveal = reducedMotion ? 1 : Math.min(1, reveal + deltaSeconds / 0.44)
       updateReveal()
+      revealing = reveal < 1
     }
     let moved = false
     for (const model of workstations.values()) {
       if (model.update(deltaSeconds, reducedMotion)) moved = true
     }
-    return moved
+    return { revealing, moved }
   }
 
   function getAgentAnchor(slotId: number) {
@@ -289,9 +302,11 @@ export function createFloor() {
   }
 
   function setAgentHighlights(activeSlot: number | null, hoveredSlot: number | null, deltaSeconds: number, reducedMotion: boolean) {
+    let moving = false
     for (const [slotId, model] of workstations) {
-      model.setHighlight(slotId === activeSlot, slotId === hoveredSlot, deltaSeconds, reducedMotion)
+      if (model.setHighlight(slotId === activeSlot, slotId === hoveredSlot, deltaSeconds, reducedMotion)) moving = true
     }
+    return moving
   }
 
   function setPlacement(placement: 'team' | OfficeSlot | null, deltaSeconds: number, reducedMotion: boolean) {
@@ -299,13 +314,14 @@ export function createFloor() {
       slotGuide.position.set(placement.x, 0, placement.z)
       slotGuide.scale.set(placement.width, 1, placement.depth)
     }
-    updateGuide(vacantGuide, placement === 'team', deltaSeconds, reducedMotion)
+    const teamGuideMoving = updateGuide(vacantGuide, placement === 'team', deltaSeconds, reducedMotion)
     // Switching from one slot to the next moves the same guide rather than drawing an extra slot.
-    updateGuide(slotGuide, placement !== null && placement !== 'team', deltaSeconds, reducedMotion)
+    const slotGuideMoving = updateGuide(slotGuide, placement !== null && placement !== 'team', deltaSeconds, reducedMotion)
+    return teamGuideMoving || slotGuideMoving
   }
 
   addBoxes()
-  setHighlight('idle', 0, 0, true)
+  setHighlight('idle', 0, true)
 
   return { group, setHighlight, setContext, setTeam, updateOccupancy, setPlacement, getAgentAnchor, setAgentHighlights }
 }
@@ -372,10 +388,11 @@ function updateGuide(
   reducedMotion: boolean,
 ) {
   const goal = visible ? 0.94 : 0
-  if (guide.material.opacity === goal) return
+  if (guide.material.opacity === goal) return false
   const opacity = THREE.MathUtils.damp(guide.material.opacity, goal, visible ? 22 : 27, deltaSeconds)
   guide.material.opacity = reducedMotion || Math.abs(opacity - goal) < 0.008 ? goal : opacity
   guide.visible = guide.material.opacity > 0
+  return guide.material.opacity !== goal
 }
 
 function createTeamPlaque(name: string) {

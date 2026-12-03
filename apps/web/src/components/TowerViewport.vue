@@ -185,6 +185,7 @@ watch(lockedTarget, (target) => tower?.setPlacementTarget(target), { flush: 'pos
 watch(highlightedAgent, (target) => tower?.setActiveAgent(target), { flush: 'post' })
 watch(() => props.activeAgent !== null, (open) => tower?.setWorkspaceOpen(open), { flush: 'post' })
 watch(() => props.placementError, (error) => {
+  projectPlacement(lastProjection.target, lastProjection.x, lastProjection.y, lastProjection.visible)
   if (error) nameInput.value?.focus({ preventScroll: true })
 }, { flush: 'post' })
 watch(() => props.placement, (target, previous) => {

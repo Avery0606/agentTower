@@ -14,7 +14,6 @@ interface FloorView {
 
 interface FloorFrame {
   deltaSeconds: number
-  elapsedSeconds: number
   reducedMotion: boolean
   wholeView: boolean
   cameraCenterY: number
@@ -30,7 +29,6 @@ export class TowerFloors {
   readonly pickableMeshes: THREE.Mesh[] = []
   private readonly views = new Map<number, FloorView>()
   private readonly localHit = new THREE.Vector3()
-  private visibleThroughLevel = 0
 
   get count() {
     return this.views.size
@@ -68,11 +66,16 @@ export class TowerFloors {
   }
 
   setVisibility(whole: boolean, activeLevel: number) {
-    this.visibleThroughLevel = whole ? this.count - 1 : activeLevel
     for (const { model, level } of this.views.values()) {
       // 上方楼层不参与绘制、阴影和拾取，让镜头始终可以看进当前楼层。
       model.group.visible = whole || (level <= activeLevel && level >= activeLevel - 2)
       model.setContext(!whole && level < activeLevel)
+      if (!model.group.visible) {
+        model.setHighlight('idle', 0, true)
+        model.setPlacement(null, 0, true)
+        model.updateOccupancy(0, true)
+        model.setAgentHighlights(null, null, 0, true)
+      }
     }
     this.refreshPickableMeshes()
   }
@@ -106,10 +109,11 @@ export class TowerFloors {
   }
 
   update({
-    deltaSeconds, elapsedSeconds, reducedMotion,
+    deltaSeconds, reducedMotion,
     wholeView, cameraCenterY, selectedFloor, hoveredFloor,
     placement, activeAgent, hoveredAgent,
   }: FloorFrame) {
+    let animating = false
     let shadowChanged = false
     let occupancyMoved = false
 
@@ -118,26 +122,30 @@ export class TowerFloors {
         || Math.abs(view.level * FLOOR_HEIGHT + 1 - cameraCenterY) < FLOOR_HEIGHT * 2.3)) {
         view.progress = reducedMotion ? 1 : Math.min(view.progress + deltaSeconds / 0.62, 1)
         this.positionFloor(view)
-        if (view.level <= this.visibleThroughLevel) shadowChanged = true
+        if (view.progress < 1) animating = true
+        if (view.model.group.visible) shadowChanged = true
       }
 
+      if (!view.model.group.visible) continue
       const state = id === hoveredFloor ? 'hovered' : id === selectedFloor ? 'selected' : 'idle'
-      view.model.setHighlight(state, deltaSeconds, elapsedSeconds, reducedMotion)
+      if (view.model.setHighlight(state, deltaSeconds, reducedMotion)) animating = true
       const guide = placement?.floorId === id
         ? placement.kind === 'team' ? 'team' : getOfficeSlot(placement.slotId) ?? null
         : null
-      view.model.setPlacement(guide, deltaSeconds, reducedMotion)
-      if (view.model.updateOccupancy(deltaSeconds, reducedMotion) && view.model.group.visible) occupancyMoved = true
-      view.model.setAgentHighlights(
+      if (view.model.setPlacement(guide, deltaSeconds, reducedMotion)) animating = true
+      const occupancy = view.model.updateOccupancy(deltaSeconds, reducedMotion)
+      if (occupancy.revealing || occupancy.moved) animating = true
+      if (occupancy.moved) occupancyMoved = true
+      if (view.model.setAgentHighlights(
         activeAgent?.floorId === id ? activeAgent.slotId : null,
         hoveredAgent?.floorId === id ? hoveredAgent.slotId : null,
         deltaSeconds,
         reducedMotion,
-      )
+      )) animating = true
     }
 
     if (occupancyMoved) this.refreshPickableMeshes()
-    return shadowChanged || occupancyMoved
+    return { animating, shadowChanged: shadowChanged || occupancyMoved }
   }
 
   getLabelAnchor(id: number): THREE.Object3D | undefined {
