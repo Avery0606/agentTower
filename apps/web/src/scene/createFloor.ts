@@ -284,6 +284,16 @@ export function createFloor() {
     return moved
   }
 
+  function getAgentAnchor(slotId: number) {
+    return workstations.get(slotId)?.anchor
+  }
+
+  function setAgentHighlights(activeSlot: number | null, hoveredSlot: number | null, deltaSeconds: number, reducedMotion: boolean) {
+    for (const [slotId, model] of workstations) {
+      model.setHighlight(slotId === activeSlot, slotId === hoveredSlot, deltaSeconds, reducedMotion)
+    }
+  }
+
   function setPlacement(placement: 'team' | OfficeSlot | null, deltaSeconds: number, reducedMotion: boolean) {
     if (placement && placement !== 'team') {
       slotGuide.position.set(placement.x, 0, placement.z)
@@ -297,7 +307,7 @@ export function createFloor() {
   addBoxes()
   setHighlight('idle', 0, 0, true)
 
-  return { group, setHighlight, setContext, setTeam, updateOccupancy, setPlacement }
+  return { group, setHighlight, setContext, setTeam, updateOccupancy, setPlacement, getAgentAnchor, setAgentHighlights }
 }
 
 function roundedSlabOutline(width: number, depth: number) {

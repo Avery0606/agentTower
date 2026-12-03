@@ -35,6 +35,9 @@ const finishes = {
   floorJoint: { color: 0x675c4f, roughness: 0.93 },
   screen: { color: 0x222f3e, roughness: 0.28 },
   light: { color: 0xe9c796, emissive: 0xe9bd7e, emissiveIntensity: 0.48, roughness: 0.62 },
+  robotShell: { color: 0xe4dfd2, roughness: 0.58 },
+  robotFace: { color: 0x14242c, roughness: 0.32 },
+  robotSignal: { color: 0x98eadb, emissive: 0x69d5c6, emissiveIntensity: 1.3, roughness: 0.38 },
 } satisfies Record<string, MeshStandardMaterialParameters>
 
 type Finish = keyof typeof finishes
@@ -129,7 +132,7 @@ export class InteriorBuilder {
       mesh.name = 'Shared spaces · ' + finish
       transforms.forEach((transform, index) => mesh.setMatrixAt(index, transform))
       mesh.instanceMatrix.needsUpdate = true
-      mesh.castShadow = !material.transparent && finish !== 'rug' && finish !== 'light' && finish !== 'floorJoint'
+      mesh.castShadow = !material.transparent && !('emissive' in finishes[finish]) && finish !== 'rug' && finish !== 'floorJoint'
       mesh.receiveShadow = !material.transparent
       group.add(mesh)
     }
@@ -149,10 +152,10 @@ export class InteriorBuilder {
       group,
       setContextScale(scale: number) {
         for (const [finish, material] of materials) {
-          material.color.setHex(finishes[finish].color).multiplyScalar(scale)
+          const appearance = finishes[finish]
+          material.color.setHex(appearance.color).multiplyScalar(scale)
+          if ('emissiveIntensity' in appearance) material.emissiveIntensity = appearance.emissiveIntensity * scale
         }
-        const light = materials.get('light')
-        if (light) light.emissiveIntensity = finishes.light.emissiveIntensity * scale
       },
     }
   }

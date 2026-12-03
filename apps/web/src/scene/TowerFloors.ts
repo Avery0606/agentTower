@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { OfficeFloor, OfficeTeam, PlacementTarget } from '../tower/officeFloor'
+import type { AgentPlacementTarget, OfficeFloor, OfficeTeam, PlacementTarget } from '../tower/officeFloor'
 import { createFloor } from './createFloor'
 import { disposeObjects } from './disposeObjects'
 import { FLOOR_HEIGHT } from './floorDimensions'
@@ -21,6 +21,8 @@ interface FloorFrame {
   selectedFloor: number | null
   hoveredFloor: number | null
   placement: PlacementTarget | null
+  activeAgent: AgentPlacementTarget | null
+  hoveredAgent: AgentPlacementTarget | null
 }
 
 export class TowerFloors {
@@ -82,11 +84,17 @@ export class TowerFloors {
     if (!canPlaceAgent) return null
 
     // 家具可能挡住后方的地板。只有命中办公区的平面，才确定鼠标所在的空格。
-    const { x, y, z } = floor.model.group.worldToLocal(this.localHit.copy(position))
-    if (y < -0.006 || y > 0.016) return null
-    const slot = getOfficeSlotAt(x, z)
+    const slot = this.getFloorPointSlot(floor, position)
     if (!slot || floor.team.agents.some(({ slotId }) => slotId === slot.id)) return null
     return { kind: 'agent', floorId: id, slotId: slot.id }
+  }
+
+  agentAt(floorId: number, position: THREE.Vector3, meshSlotId?: number): AgentPlacementTarget | null {
+    const floor = this.views.get(floorId)
+    if (!floor?.model.group.visible || floor.progress < 0.45) return null
+    const slotId = meshSlotId ?? this.getFloorPointSlot(floor, position)?.id
+    if (slotId === undefined || !floor.model.getAgentAnchor(slotId)) return null
+    return { kind: 'agent', floorId, slotId }
   }
 
   isPlacementAvailable(placement: PlacementTarget) {
@@ -97,7 +105,11 @@ export class TowerFloors {
       && !floor.team.agents.some(({ slotId }) => slotId === placement.slotId))
   }
 
-  update({ deltaSeconds, elapsedSeconds, reducedMotion, wholeView, cameraCenterY, selectedFloor, hoveredFloor, placement }: FloorFrame) {
+  update({
+    deltaSeconds, elapsedSeconds, reducedMotion,
+    wholeView, cameraCenterY, selectedFloor, hoveredFloor,
+    placement, activeAgent, hoveredAgent,
+  }: FloorFrame) {
     let shadowChanged = false
     let occupancyMoved = false
 
@@ -116,6 +128,12 @@ export class TowerFloors {
         : null
       view.model.setPlacement(guide, deltaSeconds, reducedMotion)
       if (view.model.updateOccupancy(deltaSeconds, reducedMotion) && view.model.group.visible) occupancyMoved = true
+      view.model.setAgentHighlights(
+        activeAgent?.floorId === id ? activeAgent.slotId : null,
+        hoveredAgent?.floorId === id ? hoveredAgent.slotId : null,
+        deltaSeconds,
+        reducedMotion,
+      )
     }
 
     if (occupancyMoved) this.refreshPickableMeshes()
@@ -125,6 +143,16 @@ export class TowerFloors {
   getLabelAnchor(id: number): THREE.Object3D | undefined {
     const view = this.views.get(id)
     return view?.model.group.visible && view.progress >= 0.45 ? view.model.group : undefined
+  }
+
+  getAgentAnchor(target: AgentPlacementTarget): THREE.Object3D | undefined {
+    const view = this.views.get(target.floorId)
+    return view?.model.group.visible && view.progress >= 0.45 ? view.model.getAgentAnchor(target.slotId) : undefined
+  }
+
+  private getFloorPointSlot(floor: FloorView, position: THREE.Vector3) {
+    const { x, y, z } = floor.model.group.worldToLocal(this.localHit.copy(position))
+    return y >= -0.006 && y <= 0.016 ? getOfficeSlotAt(x, z) : undefined
   }
 
   private refreshPickableMeshes() {
