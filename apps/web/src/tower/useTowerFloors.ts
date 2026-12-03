@@ -1,40 +1,48 @@
-import { readonly, shallowRef, watch } from 'vue'
+import { readonly, shallowRef } from 'vue'
+import { getOfficeSlot } from '../scene/workstations/officeSlots'
+import type { OfficeFloor, PlacementTarget } from './officeFloor'
 
-const STORAGE_KEY = 'agent-tower:floors'
-const INITIAL_FLOOR_COUNT = 24
+const INITIAL_FLOOR_COUNT = 3
 
-export const INITIAL_SELECTED_FLOOR = 18
-
-function readFloors(): number[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
-    if (Array.isArray(saved) && saved.length >= INITIAL_FLOOR_COUNT && saved.every((id, index) => id === index + 1)) {
-      return saved
-    }
-  } catch {
-    // 无法读取存储时，从默认楼层开始。
-  }
-  return Array.from({ length: INITIAL_FLOOR_COUNT }, (_, index) => index + 1)
-}
+export const INITIAL_SELECTED_FLOOR = INITIAL_FLOOR_COUNT
 
 export function useTowerFloors() {
-  const floors = shallowRef(readFloors())
-
-  watch(floors, (value) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
-    } catch {
-      // 无法保存时，当前页面仍然可以使用新增楼层。
-    }
-  })
+  const floors = shallowRef<readonly OfficeFloor[]>(
+    Array.from({ length: INITIAL_FLOOR_COUNT }, (_, index) => ({ id: index + 1, team: null })),
+  )
 
   function appendFloor() {
     const nextId = floors.value.length + 1
-    floors.value = [...floors.value, nextId]
+    floors.value = [...floors.value, { id: nextId, team: null }]
     return nextId
   }
 
-  return { floors: readonly(floors), appendFloor }
+  function canPlace(target: PlacementTarget) {
+    const floor = floors.value.find(({ id }) => id === target.floorId)
+    if (!floor) return false
+    if (target.kind === 'team') return floor.team === null
+
+    return floor.team !== null
+      && getOfficeSlot(target.slotId) !== undefined
+      && !floor.team.agents.some(({ slotId }) => slotId === target.slotId)
+  }
+
+  function place(target: PlacementTarget, rawName: string) {
+    const name = rawName.trim()
+    if (!name || !canPlace(target)) return false
+    floors.value = floors.value.map((floor) => {
+      if (floor.id !== target.floorId) return floor
+      if (target.kind === 'team') return { ...floor, team: { name, agents: [] } }
+      if (!floor.team) return floor
+      return {
+        ...floor,
+        team: { ...floor.team, agents: [...floor.team.agents, { slotId: target.slotId, name }] },
+      }
+    })
+    return true
+  }
+
+  return { floors: readonly(floors), appendFloor, canPlace, place }
 }
 
 export function formatFloorNumber(id: number) {

@@ -1,5 +1,7 @@
 import * as THREE from 'three'
-import { FLOOR_HEIGHT } from './createFloor'
+import { ELEVATOR_X, FLOOR_DEPTH, FLOOR_HEIGHT, FLOOR_WIDTH } from './floorDimensions'
+
+const FLOOR_RADIUS = Math.hypot(FLOOR_WIDTH, FLOOR_DEPTH) / 2
 
 export class TowerEnvironment {
   private readonly keyLight: THREE.DirectionalLight
@@ -38,7 +40,7 @@ export class TowerEnvironment {
     this.keyLight.target.position.y = lightCenter
 
     const camera = this.keyLight.shadow.camera
-    const shadowSize = whole ? Math.max(12, towerHeight * 0.54 + 6) : 10
+    const shadowSize = whole ? towerHeight * 0.54 + FLOOR_RADIUS : FLOOR_RADIUS + FLOOR_HEIGHT
     camera.left = -shadowSize
     camera.right = shadowSize
     camera.top = shadowSize
@@ -58,17 +60,18 @@ export class TowerEnvironment {
 }
 
 function createFoundation() {
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(54, 54), new THREE.ShadowMaterial({ opacity: 0.18 }))
+  const groundSize = FLOOR_RADIUS * 8.6
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(groundSize, groundSize), new THREE.ShadowMaterial({ opacity: 0.18 }))
   shadow.position.y = -0.69
   shadow.rotation.x = -Math.PI / 2
   shadow.receiveShadow = true
 
   const material = new THREE.MeshStandardMaterial({ color: 0x1d2835, roughness: 0.82 })
-  const stage = new THREE.Mesh(new THREE.BoxGeometry(11.85, 0.26, 6.71), material)
+  const stage = new THREE.Mesh(new THREE.BoxGeometry(FLOOR_WIDTH + 0.85, 0.26, FLOOR_DEPTH + 0.71), material)
   stage.position.y = -0.375
   stage.receiveShadow = true
   stage.castShadow = true
-  const footing = new THREE.Mesh(new THREE.BoxGeometry(12.8, 0.22, 7.36), material)
+  const footing = new THREE.Mesh(new THREE.BoxGeometry(FLOOR_WIDTH + 1.8, 0.22, FLOOR_DEPTH + 1.36), material)
   footing.position.y = -0.63
   footing.receiveShadow = true
   return [shadow, stage, footing]
@@ -78,18 +81,18 @@ function createRoof() {
   const roof = new THREE.Group()
   roof.visible = false
   const material = new THREE.MeshStandardMaterial({ color: 0x28323d, roughness: 0.72 })
-  const deck = new THREE.Mesh(new THREE.BoxGeometry(11.36, 0.22, 6.29), material)
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(FLOOR_WIDTH + 0.36, 0.22, FLOOR_DEPTH + 0.29), material)
   deck.position.y = 0.11
   deck.castShadow = true
   deck.receiveShadow = true
   const core = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.79, 2.0), material)
-  core.position.set(-1.7, 0.61, -1.46)
+  core.position.set(ELEVATOR_X, 0.61, -FLOOR_DEPTH / 2 + 1.54)
   core.castShadow = true
   const crown = new THREE.Mesh(
-    new THREE.BoxGeometry(11.18, 0.034, 0.051),
+    new THREE.BoxGeometry(FLOOR_WIDTH + 0.18, 0.034, 0.051),
     new THREE.MeshStandardMaterial({ color: 0xb5966e, emissive: 0x65482d, emissiveIntensity: 0.74 }),
   )
-  crown.position.set(0, 0.18, 3.15)
+  crown.position.set(0, 0.18, FLOOR_DEPTH / 2 + 0.15)
 
   return roof.add(deck, core, crown)
 }
