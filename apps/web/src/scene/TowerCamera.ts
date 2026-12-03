@@ -49,8 +49,9 @@ export class TowerCamera {
     this.controls.maxPolarAngle = Math.PI * 0.498
   }
 
-  connect(canvas: HTMLCanvasElement) {
+  connect(canvas: HTMLCanvasElement, onChange: () => void) {
     this.controls.connect(canvas)
+    this.controls.addEventListener('change', onChange)
   }
 
   get centerY() {
@@ -156,8 +157,9 @@ export class TowerCamera {
       }
     }
 
-    this.controls.target.y = THREE.MathUtils.lerp(this.controls.target.y, this.desiredCenterY, ease)
-    const moving = this.desiredDistance !== null
+    const centerY = THREE.MathUtils.lerp(this.controls.target.y, this.desiredCenterY, ease)
+    this.controls.target.y = Math.abs(centerY - this.desiredCenterY) < 0.001 ? this.desiredCenterY : centerY
+    const movingDistance = this.desiredDistance !== null
     if (this.desiredDistance !== null) {
       this.orbit.radius = THREE.MathUtils.lerp(this.orbit.radius, this.desiredDistance, ease)
       if (Math.abs(this.orbit.radius - this.desiredDistance) < 0.012) {
@@ -167,8 +169,11 @@ export class TowerCamera {
     }
 
     this.camera.position.copy(this.controls.target).add(this.offset.setFromSpherical(this.orbit))
-    this.controls.update()
-    if (moving && this.desiredDistance === null) this.setDistanceBounds()
+    const orbitChanged = this.controls.update()
+    if (movingDistance && this.desiredDistance === null) this.setDistanceBounds()
+    return orbitChanged || this.alignOrbit || this.desiredDistance !== null
+      || this.controls.target.y !== this.desiredCenterY
+      || this.frameOffset !== wantedOffset || this.sideOffset !== wantedSideOffset
   }
 
   zoom(direction: 1 | -1) {

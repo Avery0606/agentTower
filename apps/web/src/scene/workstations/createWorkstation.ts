@@ -79,9 +79,11 @@ export function createWorkstation(slot: OfficeSlot) {
     },
     setHighlight(active: boolean, hovered: boolean, deltaSeconds: number, reducedMotion: boolean) {
       const goal = elapsed === duration ? (active ? 1 : hovered ? 0.68 : 0) : 0
+      if (outline.material.opacity === goal) return false
       const opacity = MathUtils.damp(outline.material.opacity, goal, 22, deltaSeconds)
       outline.material.opacity = reducedMotion || Math.abs(opacity - goal) < 0.008 ? goal : opacity
       outline.visible = outline.material.opacity > 0
+      return outline.material.opacity !== goal
     },
   }
 }
