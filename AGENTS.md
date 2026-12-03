@@ -13,9 +13,10 @@
 
 README 保持简洁，记录项目定位、运行方式和架构。教学进度和练习放在对话中。
 
-## UX 设计
+## 子代理分工
 
-AgentTower 的整体视觉与交互改版委派 `agenttower_ux_director` 提案并验收。
+- 前端代码优化、重构与回归验证委派 `agenttower_frontend_engineer`，修改范围限于 `apps/web/`。
+- 整体视觉与交互改版委派 `agenttower_ux_director` 提案并验收。
 
 ## AGENTS.md维护规范
 

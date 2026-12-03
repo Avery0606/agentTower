@@ -1,8 +1,10 @@
 import * as THREE from 'three'
+import { samePlacement, type PlacementTarget } from '../tower/officeFloor'
 
 interface FloorHit {
   floor: number
   opensDirectory: boolean
+  placement: PlacementTarget | null
 }
 
 interface PressedFloor {
@@ -15,10 +17,13 @@ interface PressedFloor {
 
 interface TowerPointerOptions {
   pickableMeshes(): THREE.Mesh[]
-  isTowerView(): boolean
+  canOpenDirectory(id: number): boolean
+  placementAt(id: number, position: THREE.Vector3): PlacementTarget | null
   onOrbit(): void
   onSelect(id: number): void
   onHover(id: number | null): void
+  onPlacementHover(target: PlacementTarget | null): void
+  onActivate(target: PlacementTarget): void
   onOpenDirectory?(): void
 }
 
@@ -28,6 +33,7 @@ export class TowerPointer {
   private readonly cursor = new THREE.Vector2()
   private pressed: PressedFloor | null = null
   private hoveredFloor: number | null = null
+  private hoveredPlacement: PlacementTarget | null = null
   private overDirectory = false
 
   constructor(
@@ -80,8 +86,10 @@ export class TowerPointer {
     this.pressed = null
     this.reportHover(event.pointerType === 'touch' ? null : hit)
 
-    if (!hit || pressed.dragged || pressed.hit?.floor !== hit.floor || pressed.hit.opensDirectory !== hit.opensDirectory) return
+    if (!hit || pressed.dragged || pressed.hit?.floor !== hit.floor || pressed.hit.opensDirectory !== hit.opensDirectory
+      || !samePlacement(pressed.hit.placement, hit.placement)) return
     if (hit.opensDirectory) this.options.onOpenDirectory?.()
+    else if (hit.placement) this.options.onActivate(hit.placement)
     else this.options.onSelect(hit.floor)
   }
 
@@ -100,16 +108,20 @@ export class TowerPointer {
     if (Math.abs(this.cursor.x) > 1 || Math.abs(this.cursor.y) > 1) return null
 
     this.raycaster.setFromCamera(this.cursor, this.camera)
-    const object = this.raycaster.intersectObjects(this.options.pickableMeshes(), false)[0]?.object
-    if (!object) return null
+    const hit = this.raycaster.intersectObjects(this.options.pickableMeshes(), false)[0]
+    if (!hit) return null
+    const { object, point } = hit
+    const floor = object.userData.floorId as number
+    const elevator = object.userData.action === 'floor-directory'
     return {
-      floor: object.userData.floorId as number,
-      opensDirectory: !this.options.isTowerView() && object.userData.action === 'floor-directory',
+      floor,
+      opensDirectory: elevator && this.options.canOpenDirectory(floor),
+      placement: elevator ? null : this.options.placementAt(floor, point),
     }
   }
 
   private reportHover(hit: FloorHit | null) {
-    const floor = this.options.isTowerView() ? hit?.floor ?? null : null
+    const floor = hit?.floor ?? null
     const overDirectory = hit?.opensDirectory === true
     this.canvas.style.cursor = this.pressed?.dragged ? 'grabbing' : floor !== null || overDirectory ? 'pointer' : 'grab'
     if (overDirectory !== this.overDirectory) {
@@ -119,6 +131,11 @@ export class TowerPointer {
     if (floor !== this.hoveredFloor) {
       this.hoveredFloor = floor
       this.options.onHover(floor)
+    }
+    const placement = hit?.placement ?? null
+    if (!samePlacement(this.hoveredPlacement, placement)) {
+      this.hoveredPlacement = placement
+      this.options.onPlacementHover(placement)
     }
   }
 }

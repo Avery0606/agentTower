@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { FLOOR_HEIGHT } from './createFloor'
+import { FLOOR_DEPTH, FLOOR_HEIGHT, FLOOR_WIDTH } from './floorDimensions'
 
 export type TowerViewMode = 'floor' | 'tower'
 
@@ -10,7 +10,7 @@ interface Framing {
   towerHeight: number
 }
 
-const FLOOR_DIRECTION = new THREE.Vector3(0.46, 0.22, 1).normalize()
+const FLOOR_DIRECTION = new THREE.Vector3(0.46, 0.38, 1).normalize()
 const TOWER_DIRECTION = new THREE.Vector3(0.63, 0.21, 1).normalize()
 const WORLD_UP = new THREE.Vector3(0, 1, 0)
 const FIELD_OF_VIEW = 39
@@ -206,8 +206,8 @@ export class TowerCamera {
     const whole = mode === 'tower'
     const floorY = floorLevel * FLOOR_HEIGHT
     const yRange = whole ? [-0.75, towerHeight + 1.48] : [floorY - 0.25, floorY + FLOOR_HEIGHT]
-    const spanX = whole ? 6.45 : 5.65
-    const spanZ = whole ? 3.7 : 3.16
+    const spanX = FLOOR_WIDTH / 2 + (whole ? 0.95 : 0.16)
+    const spanZ = FLOOR_DEPTH / 2 + (whole ? 0.70 : 0.17)
     const usableWidth = this.width < 640 ? 0.88 : 0.73
     const usableHeight = whole ? 0.77 : 0.71
     const horizontalSlope = VERTICAL_SLOPE * this.width / this.height

@@ -1,9 +1,12 @@
 import * as THREE from 'three'
+import type { OfficeFloor, PlacementTarget } from '../tower/officeFloor'
 import { disposeObjects } from './disposeObjects'
+import { FLOOR_DEPTH, FLOOR_WIDTH } from './floorDimensions'
 import { TowerCamera, type TowerViewMode } from './TowerCamera'
 import { TowerEnvironment } from './TowerEnvironment'
 import { TowerFloors } from './TowerFloors'
 import { TowerPointer } from './TowerPointer'
+import { getOfficeSlot } from './workstations/officeSlots'
 
 export type { TowerViewMode } from './TowerCamera'
 
@@ -11,6 +14,8 @@ interface TowerSceneOptions {
   onSelect(id: number): void
   onHover(id: number | null): void
   onLabelPosition(id: number, x: number, y: number, visible: boolean): void
+  onActivate(target: PlacementTarget): void
+  onPlacementPosition(target: PlacementTarget | null, x: number, y: number, visible: boolean): void
   onOpenDirectory?(): void
 }
 
@@ -34,6 +39,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
   let viewMode: TowerViewMode = 'floor'
   let selectedFloor: number | null = null
   let hoveredFloor: number | null = null
+  let hoveredPlacement: PlacementTarget | null = null
+  let lockedPlacement: PlacementTarget | null = null
   let towerRevealed = false
   let hasFramed = false
   let frameId = 0
@@ -43,11 +50,17 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
 
   const pointer = new TowerPointer(canvas, camera, {
     pickableMeshes: () => floors.pickableMeshes,
-    isTowerView: () => viewMode === 'tower',
+    canOpenDirectory: (id) => viewMode === 'floor' && floors.getActiveLevel(id) === floors.getActiveLevel(selectedFloor),
+    placementAt: (id, point) => floors.placementAt(id, point, viewMode === 'floor' && id === selectedFloor),
     onOrbit: () => towerCamera.handOverOrbit(),
     onSelect: (id) => options.onSelect(id),
-    onHover: (id) => options.onHover(id),
+    onHover: (id) => {
+      hoveredFloor = id
+      options.onHover(id)
+    },
     onOpenDirectory: () => options.onOpenDirectory?.(),
+    onPlacementHover: (target) => { hoveredPlacement = target },
+    onActivate: (target) => options.onActivate(target),
   })
 
   const cameraRight = new THREE.Vector3()
@@ -80,23 +93,58 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
   }
 
   function placeLabel() {
-    if (viewMode !== 'tower') return
-    const id = hoveredFloor ?? selectedFloor
+    const id = hoveredFloor ?? (viewMode === 'tower' && towerRevealed ? selectedFloor : null)
     if (id === null) return
-    const anchor = towerRevealed ? floors.getLabelAnchor(id) : undefined
+    const anchor = floors.getLabelAnchor(id)
     if (!anchor) {
       options.onLabelPosition(id, 0, 0, false)
       return
     }
 
     cameraRight.setFromMatrixColumn(camera.matrixWorld, 0)
-    const x = -5.66 * THREE.MathUtils.clamp(cameraRight.x * 6, -1, 1)
-    const z = -3.17 * THREE.MathUtils.clamp(cameraRight.z * 6, -1, 1)
+    const x = -(FLOOR_WIDTH / 2 + 0.16) * THREE.MathUtils.clamp(cameraRight.x * 6, -1, 1)
+    const z = -(FLOOR_DEPTH / 2 + 0.17) * THREE.MathUtils.clamp(cameraRight.z * 6, -1, 1)
     anchor.localToWorld(projected.set(x, 1.47, z)).project(camera)
     const visible = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1
     const screenX = (projected.x + 1) * towerCamera.viewportWidth / 2
     const screenY = (1 - projected.y) * towerCamera.viewportHeight / 2
     options.onLabelPosition(id, screenX, screenY, visible)
+  }
+
+  function placeAction(target: PlacementTarget | null) {
+    const anchor = target ? floors.getLabelAnchor(target.floorId) : undefined
+    if (!target || !anchor) {
+      options.onPlacementPosition(target, 0, 0, false)
+      return
+    }
+
+    if (target.kind === 'agent') {
+      const slot = getOfficeSlot(target.slotId)
+      if (!slot) {
+        options.onPlacementPosition(null, 0, 0, false)
+        return
+      }
+      projected.set(slot.x, 0.035, slot.z)
+    } else if (viewMode === 'floor' && target.floorId !== selectedFloor) {
+      // 在层间剖切位置，用靠镜头的一侧露出的地面作锚点。
+      const distance = Math.hypot(camera.position.x, camera.position.z) || 1
+      projected.set(
+        camera.position.x / distance * FLOOR_WIDTH * 0.43,
+        0.035,
+        camera.position.z / distance * FLOOR_DEPTH * 0.43,
+      )
+    } else {
+      projected.set(0, 0.035, 0)
+    }
+
+    anchor.localToWorld(projected).project(camera)
+    const visible = Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && Math.abs(projected.z) <= 1
+    options.onPlacementPosition(
+      target,
+      (projected.x + 1) * towerCamera.viewportWidth / 2,
+      (1 - projected.y) * towerCamera.viewportHeight / 2,
+      visible,
+    )
   }
 
   function animate(time: number) {
@@ -114,6 +162,8 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
       }
     }
 
+    const candidate = lockedPlacement ?? hoveredPlacement
+    const placement = candidate && floors.isPlacementAvailable(candidate) ? candidate : null
     const shadowMoved = floors.update({
       deltaSeconds,
       elapsedSeconds: time / 1000,
@@ -122,10 +172,12 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
       cameraCenterY: towerCamera.centerY,
       selectedFloor,
       hoveredFloor,
+      placement,
     })
     if (shadowMoved) environment.invalidateShadows()
     renderer.render(scene, camera)
     placeLabel()
+    placeAction(placement)
     frameId = requestAnimationFrame(animate)
   }
 
@@ -165,9 +217,10 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
   }
 
   return {
-    setFloors(ids: readonly number[]) {
+    setFloors(state: readonly OfficeFloor[]) {
       const previousHeight = floors.height
-      floors.setFloors(ids, motionPreference.matches)
+      floors.setFloors(state, motionPreference.matches)
+      pointer.clearHover()
       const height = floors.height
       environment.setHeight(height)
       towerCamera.setTowerHeight(height)
@@ -194,6 +247,9 @@ export function createTowerScene(host: HTMLElement, options: TowerSceneOptions) 
     },
     setHoveredFloor(id: number | null) {
       hoveredFloor = id
+    },
+    setPlacementTarget(target: PlacementTarget | null) {
+      lockedPlacement = target
     },
     zoom(direction: 1 | -1) {
       towerCamera.zoom(direction)

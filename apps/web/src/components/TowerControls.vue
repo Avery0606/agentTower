@@ -14,6 +14,7 @@ const emit = defineEmits<{
   hover: [id: number | null]
   addFloor: []
   toggleView: []
+  directoryOpened: []
   zoom: [direction: 1 | -1]
   resetView: []
 }>()
@@ -26,6 +27,7 @@ const floorsFromTop = computed(() => [...props.floors].reverse())
 
 async function openDirectory() {
   if (directoryOpen.value) return
+  emit('directoryOpened')
   directoryOpen.value = true
   await nextTick()
   const active = directory.value?.querySelector<HTMLButtonElement>('[aria-current="true"]')

@@ -1,28 +1,42 @@
 import * as THREE from 'three'
-import { addOfficeFurniture } from './addOfficeFurniture'
-
-export const FLOOR_HEIGHT = 2.65
+import type { OfficeTeam } from '../tower/officeFloor'
+import { disposeObjects } from './disposeObjects'
+import { ELEVATOR_X, FLOOR_DEPTH, FLOOR_HEIGHT, FLOOR_WIDTH } from './floorDimensions'
+import { createSharedSpaces } from './sharedSpaces/createSharedSpaces'
+import { createWorkstation } from './workstations/createWorkstation'
+import { getOfficeSlot, type OfficeSlot } from './workstations/officeSlots'
 
 type AxisValues = [number, number, number]
 type FloorHighlight = 'idle' | 'hovered' | 'selected'
 
 const edgeLooks = {
   idle: { color: 0x557086, emissive: 0x355568, intensity: 0.32 },
-  hovered: { color: 0xd1dce3, emissive: 0x9fb9cd, intensity: 0.52 },
+  hovered: { color: 0xf0ce88, emissive: 0xf5b962, intensity: 1.14 },
   selected: { color: 0xe2bc7b, emissive: 0xefb76d, intensity: 0.92 },
 }
 
 export function createFloor() {
   const group = new THREE.Group()
-  const width = 11
-  const depth = 6
+  let sharedSpaces: ReturnType<typeof createSharedSpaces> | null = null
+  let plaque: ReturnType<typeof createTeamPlaque> | null = null
+  let teamName: string | null = null
+  let reveal = 1
+  const workstations = new Map<number, ReturnType<typeof createWorkstation>>()
+  const vacantGuide = createDashedGuide(roundedSlabOutline(FLOOR_WIDTH - 0.78, FLOOR_DEPTH - 0.78), 0.41, 0.65)
+  const slotGuide = createSlotGuide()
+  group.add(vacantGuide, slotGuide)
+  const halfWidth = FLOOR_WIDTH / 2
+  const halfDepth = FLOOR_DEPTH / 2
   const wallHeight = FLOOR_HEIGHT - 0.24
-  const back = -2.86
-  const west = -5.36
+  const back = -halfDepth + 0.14
+  const west = -halfWidth + 0.14
+  const east = halfWidth - 0.28
+  const front = halfDepth - 0.31
+  const elevatorBay = 3.42
 
   const concrete = new THREE.MeshStandardMaterial({ color: 0x172331, roughness: 0.72 })
   const stone = new THREE.MeshStandardMaterial({ color: 0x38434f, roughness: 0.81 })
-  const joints = new THREE.MeshStandardMaterial({ color: 0x4a5760, roughness: 0.95 })
+  const joints = new THREE.MeshStandardMaterial({ color: 0x424d57, roughness: 0.95 })
   const frame = new THREE.MeshStandardMaterial({ color: 0x253443, roughness: 0.46, metalness: 0.22 })
   const brushedMetal = new THREE.MeshStandardMaterial({ color: 0x536471, roughness: 0.45, metalness: 0.4 })
   const elevatorDoors = brushedMetal.clone()
@@ -40,30 +54,32 @@ export function createFloor() {
     opacity: 0.38,
     depthWrite: false,
   })
-  let currentHighlight: FloorHighlight | undefined
   let contextScale = 1
+  const targetEdgeColor = new THREE.Color()
+  const targetEmissive = new THREE.Color()
   const finishes = [concrete, stone, joints, frame, brushedMetal, elevatorDoors, recess, brass, warmLight, glass]
     .map((material) => ({ material, color: material.color.clone() }))
 
-  const boxesByMaterial = new Map<THREE.Material, { size: AxisValues; position: AxisValues }[]>()
+  const boxesByMaterial = new Map<THREE.Material, { size: AxisValues; position: AxisValues; yaw: number }[]>()
 
-  function box(size: AxisValues, position: AxisValues, material: THREE.Material) {
+  function box(size: AxisValues, position: AxisValues, material: THREE.Material, yaw = 0) {
     let boxes = boxesByMaterial.get(material)
     if (!boxes) {
       boxes = []
       boxesByMaterial.set(material, boxes)
     }
-    boxes.push({ size, position })
+    boxes.push({ size, position, yaw })
   }
 
   // 同材质的零件复用一个立方体网格，高楼层也能保留建筑细节。
   function addBoxes() {
     const cube = new THREE.BoxGeometry(1, 1, 1)
     const transform = new THREE.Matrix4()
+    const scale = new THREE.Vector3()
     for (const [material, boxes] of boxesByMaterial) {
       const instances = new THREE.InstancedMesh(cube, material, boxes.length)
-      boxes.forEach(({ size, position }, index) => {
-        transform.makeScale(...size).setPosition(...position)
+      boxes.forEach(({ size, position, yaw }, index) => {
+        transform.makeRotationY(yaw).scale(scale.set(...size)).setPosition(...position)
         instances.setMatrixAt(index, transform)
       })
       instances.instanceMatrix.needsUpdate = true
@@ -74,22 +90,10 @@ export function createFloor() {
     }
   }
 
-  // 沿楼板平面画出切角，再向上挤出厚度。楼板上表面始终在局部 y = 0。
+  // 连续圆角贯穿各层的楼板和金属边带。楼板上表面在局部 y = 0。
   function slab(w: number, d: number, y: number, thickness: number, material: THREE.Material) {
-    const x = w / 2
-    const z = d / 2
-    const chamfer = 0.2
-    const outline = new THREE.Shape()
-    outline.moveTo(-x + chamfer, -z)
-    outline.lineTo(x - chamfer, -z)
-    outline.lineTo(x, -z + chamfer)
-    outline.lineTo(x, z - chamfer)
-    outline.lineTo(x - chamfer, z)
-    outline.lineTo(-x + chamfer, z)
-    outline.lineTo(-x, z - chamfer)
-    outline.lineTo(-x, -z + chamfer)
-    outline.closePath()
-    const geometry = new THREE.ExtrudeGeometry(outline, { depth: thickness, bevelEnabled: false })
+    const outline = roundedSlabOutline(w, d)
+    const geometry = new THREE.ExtrudeGeometry(outline, { depth: thickness, bevelEnabled: false, curveSegments: 6 })
     geometry.rotateX(-Math.PI / 2)
     const mesh = new THREE.Mesh(geometry, material)
     mesh.position.y = y
@@ -98,24 +102,23 @@ export function createFloor() {
     group.add(mesh)
   }
 
-  slab(width - 0.15, depth - 0.15, -0.26, 0.11, recess)
-  slab(width, depth, -0.17, 0.125, concrete)
-  slab(width - 0.04, depth - 0.04, -0.045, 0.045, stone)
+  slab(FLOOR_WIDTH - 0.18, FLOOR_DEPTH - 0.18, -0.26, 0.11, recess)
+  slab(FLOOR_WIDTH, FLOOR_DEPTH, -0.17, 0.125, concrete)
+  slab(FLOOR_WIDTH + 0.024, FLOOR_DEPTH + 0.024, -0.13, 0.045, edge)
+  slab(FLOOR_WIDTH - 0.04, FLOOR_DEPTH - 0.04, -0.045, 0.045, stone)
 
-  for (let column = -4; column <= 4; column++) {
-    box([0.012, 0.003, 5.49], [column * 1.17, 0.001, 0], joints)
+  const tilePitch = 1.65
+  const columns = Math.floor((halfWidth - 0.6) / tilePitch)
+  const rows = Math.floor((halfDepth - 0.6) / tilePitch)
+  for (let column = -columns; column <= columns; column++) {
+    box([0.012, 0.003, FLOOR_DEPTH - 0.92], [column * tilePitch, 0.001, 0], joints)
   }
-  for (const row of [-1.47, 0, 1.47]) {
-    box([10.45, 0.003, 0.012], [0, 0.001, row], joints)
+  for (let row = -rows; row <= rows; row++) {
+    box([FLOOR_WIDTH - 0.92, 0.003, 0.012], [0, 0.001, row * tilePitch], joints)
   }
-  for (const x of [-4.6, 4.6]) {
-    box([0.027, 0.004, 4.73], [x, 0.002, 0.12], brass)
-  }
-  box([10.56, 0.048, 0.024], [0, -0.095, 3.0], edge)
-  box([0.024, 0.048, 5.56], [5.5, -0.095, 0], edge)
 
   // 幕墙在后方及左侧，另外两侧留出镜头和室内活动空间。
-  function windowWall(axis: 'x' | 'z', start: number, end: number, count: number, fixed: number) {
+  function windowWall(axis: 'x' | 'z', start: number, end: number, fixed: number) {
     const alongX = axis === 'x'
     const position = (along: number, y: number): AxisValues => alongX ? [along, y, fixed] : [fixed, y, along]
     const size = (span: number, h: number, thickness: number): AxisValues => (
@@ -123,6 +126,7 @@ export function createFloor() {
     )
     const length = end - start
     const middle = (start + end) / 2
+    const count = Math.ceil(length / 1.6)
     const sill = 0.35
     const windowHeight = wallHeight - sill - 0.15
     const windowCenter = sill + windowHeight / 2
@@ -139,18 +143,32 @@ export function createFloor() {
     box(size(0.061, windowHeight, 0.15), position(end, windowCenter), frame)
   }
 
-  windowWall('x', -2.01, 5.22, 5, back)
-  windowWall('z', -2.69, 2.63, 4, west)
+  const westStart = -halfDepth + 0.58
+  const westEnd = front - 0.16
+  windowWall('x', ELEVATOR_X + elevatorBay / 2, east, back)
+  windowWall('z', westStart, westEnd, west)
+
+  const bayLeft = ELEVATOR_X - elevatorBay / 2
+  const cornerRun = bayLeft - west
+  const cornerRise = westStart - back
+  box(
+    [Math.hypot(cornerRun, cornerRise), wallHeight, 0.16],
+    [(bayLeft + west) / 2, wallHeight / 2, (back + westStart) / 2],
+    frame,
+    Math.atan2(cornerRise, cornerRun),
+  )
 
   // 电梯井和外侧立柱沿整栋楼延续，楼板仍保持逐层可见。
-  box([3.42, wallHeight, 0.31], [-3.72, wallHeight / 2, back + 0.015], frame)
-  box([0.31, FLOOR_HEIGHT, 0.34], [west, wallHeight - FLOOR_HEIGHT / 2, 2.68], concrete)
-  box([0.31, FLOOR_HEIGHT, 0.34], [5.26, wallHeight - FLOOR_HEIGHT / 2, back], concrete)
-  box([0.108, wallHeight, 0.108], [5.32, wallHeight / 2, 2.68], frame)
-  box([10.58, 0.068, 0.09], [0, wallHeight - 0.04, 2.68], frame)
-  box([0.09, 0.068, 5.53], [5.32, wallHeight - 0.04, -0.05], frame)
+  const westPost = west + 0.15
+  const postY = wallHeight - FLOOR_HEIGHT / 2
+  box([elevatorBay, wallHeight, 0.31], [ELEVATOR_X, wallHeight / 2, back + 0.015], frame)
+  box([0.31, FLOOR_HEIGHT, 0.34], [westPost, postY, westEnd], concrete)
+  box([0.31, FLOOR_HEIGHT, 0.34], [east, postY, back + 0.29], concrete)
+  box([0.13, wallHeight, 0.13], [east, wallHeight / 2, front], frame)
+  box([east - westPost, 0.068, 0.09], [(east + westPost) / 2, wallHeight - 0.04, front], frame)
+  box([0.09, 0.068, front - back], [east, wallHeight - 0.04, (front + back) / 2], frame)
 
-  const doorX = -3.74
+  const doorX = ELEVATOR_X
   const doorZ = back + 0.192
   box([2.04, 2.12, 0.07], [doorX, 1.06, doorZ], recess)
   for (const offset of [-0.42, 0.42]) {
@@ -166,20 +184,21 @@ export function createFloor() {
     box([0.026, 1.53, 0.018], [doorX + offset, 1.18, doorZ + 0.006], warmLight)
   }
 
-  // 从后侧伸出的两根照明导轨保留楼板上方的开放感。
-  for (const x of [-1.19, 3.83]) {
-    box([0.108, 0.08, 3.15], [x, 2.31, -1.21], frame)
-    box([0.042, 0.02, 2.98], [x, 2.265, -1.18], warmLight)
+  // 照明导轨从公共区一侧伸向内场，把靠外的办公区留在开阔视野中。
+  for (const [x, span] of [[-4.30, 3.20], [0.80, 4.15], [6.20, 3.75]]) {
+    const z = back + span / 2 + 0.035
+    box([0.108, 0.08, span], [x, 2.31, z], frame)
+    box([0.042, 0.02, span - 0.17], [x, 2.265, z + 0.03], warmLight)
   }
 
-  function setHighlight(state: FloorHighlight, time = 0) {
+  function setHighlight(state: FloorHighlight, deltaSeconds: number, elapsedSeconds: number, reducedMotion: boolean) {
     const appearance = edgeLooks[state]
-    if (state !== currentHighlight) {
-      edge.color.setHex(appearance.color).multiplyScalar(contextScale)
-      edge.emissive.setHex(appearance.emissive).multiplyScalar(contextScale)
-      currentHighlight = state
-    }
-    edge.emissiveIntensity = appearance.intensity + (state === 'selected' ? Math.sin(time * 2.1) * 0.04 : 0)
+    const scale = state === 'hovered' ? 1 : contextScale
+    const blend = reducedMotion ? 1 : 1 - Math.exp(-18 * deltaSeconds)
+    const shimmer = !reducedMotion && state !== 'idle' ? Math.sin(elapsedSeconds * 2.3) * 0.06 : 0
+    edge.color.lerp(targetEdgeColor.setHex(appearance.color).multiplyScalar(scale), blend)
+    edge.emissive.lerp(targetEmissive.setHex(appearance.emissive).multiplyScalar(scale), blend)
+    edge.emissiveIntensity = THREE.MathUtils.lerp(edge.emissiveIntensity, appearance.intensity + shimmer, blend)
   }
 
   function setContext(context: boolean) {
@@ -189,12 +208,187 @@ export function createFloor() {
     contextScale = scale
     for (const { material, color } of finishes) material.color.copy(color).multiplyScalar(scale)
     glass.emissiveIntensity = 0.4 * scale
-    currentHighlight = undefined
+    updateReveal()
+    for (const workstation of workstations.values()) workstation.setContextScale(scale)
+  }
+
+  function updateReveal() {
+    const brightness = THREE.MathUtils.lerp(0.40, 1, 1 - (1 - reveal) ** 3)
+    sharedSpaces?.setContextScale(contextScale * brightness)
+    if (plaque) {
+      plaque.material.opacity = reveal
+      plaque.material.color.setScalar(brightness * contextScale)
+    }
+  }
+
+  function remove(object: THREE.Object3D) {
+    object.removeFromParent()
+    disposeObjects(object)
+  }
+
+  function setTeam(team: OfficeTeam | null, reducedMotion: boolean) {
+    if (!team) {
+      if (sharedSpaces) remove(sharedSpaces.group)
+      if (plaque) remove(plaque)
+      for (const model of workstations.values()) remove(model.group)
+      sharedSpaces = null
+      plaque = null
+      teamName = null
+      workstations.clear()
+      reveal = 1
+      return
+    }
+
+    if (!sharedSpaces) {
+      sharedSpaces = createSharedSpaces()
+      group.add(sharedSpaces.group)
+      reveal = reducedMotion ? 1 : 0
+    }
+    if (teamName !== team.name) {
+      if (plaque) remove(plaque)
+      plaque = createTeamPlaque(team.name)
+      plaque.position.set(doorX, 2.26, doorZ + 0.105)
+      group.add(plaque)
+      teamName = team.name
+    }
+    updateReveal()
+
+    const slots = new Set(team.agents.map((agent) => agent.slotId))
+    for (const [slotId, model] of workstations) {
+      if (!slots.has(slotId)) {
+        remove(model.group)
+        workstations.delete(slotId)
+      }
+    }
+    for (const slotId of slots) {
+      if (workstations.has(slotId)) continue
+      const slot = getOfficeSlot(slotId)
+      if (!slot) continue
+      const model = createWorkstation(slot)
+      model.setContextScale(contextScale)
+      if (reducedMotion) model.update(0, true)
+      group.add(model.group)
+      workstations.set(slotId, model)
+    }
+  }
+
+  function updateOccupancy(deltaSeconds: number, reducedMotion: boolean) {
+    if (reveal < 1) {
+      reveal = reducedMotion ? 1 : Math.min(1, reveal + deltaSeconds / 0.44)
+      updateReveal()
+    }
+    let moved = false
+    for (const model of workstations.values()) {
+      if (model.update(deltaSeconds, reducedMotion)) moved = true
+    }
+    return moved
+  }
+
+  function setPlacement(placement: 'team' | OfficeSlot | null, deltaSeconds: number, reducedMotion: boolean) {
+    if (placement && placement !== 'team') {
+      slotGuide.position.set(placement.x, 0, placement.z)
+      slotGuide.scale.set(placement.width, 1, placement.depth)
+    }
+    updateGuide(vacantGuide, placement === 'team', deltaSeconds, reducedMotion)
+    // Switching from one slot to the next moves the same guide rather than drawing an extra slot.
+    updateGuide(slotGuide, placement !== null && placement !== 'team', deltaSeconds, reducedMotion)
   }
 
   addBoxes()
-  addOfficeFurniture(group)
-  setHighlight('idle')
+  setHighlight('idle', 0, 0, true)
 
-  return { group, setHighlight, setContext }
+  return { group, setHighlight, setContext, setTeam, updateOccupancy, setPlacement }
+}
+
+function roundedSlabOutline(width: number, depth: number) {
+  const x = width / 2
+  const z = depth / 2
+  const radius = 0.66
+  return new THREE.Shape()
+    .moveTo(-x + radius, -z)
+    .lineTo(x - radius, -z)
+    .quadraticCurveTo(x, -z, x, -z + radius)
+    .lineTo(x, z - radius)
+    .quadraticCurveTo(x, z, x - radius, z)
+    .lineTo(-x + radius, z)
+    .quadraticCurveTo(-x, z, -x, z - radius)
+    .lineTo(-x, -z + radius)
+    .quadraticCurveTo(-x, -z, -x + radius, -z)
+    .closePath()
+}
+
+function createSlotGuide() {
+  const outline = new THREE.Shape()
+    .moveTo(-0.46, -0.39)
+    .lineTo(0.46, -0.39)
+    .lineTo(0.46, 0.39)
+    .lineTo(-0.46, 0.39)
+    .closePath()
+  return createDashedGuide(outline, 0.14, 0.64)
+}
+
+function createDashedGuide(outline: THREE.Shape, pitch: number, dashRatio: number) {
+  const count = Math.max(1, Math.round(outline.getLength() / pitch))
+  const geometry = new THREE.BoxGeometry(1, 0.008, 1)
+  const material = new THREE.MeshBasicMaterial({
+    color: 0xffd697,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0,
+    toneMapped: false,
+  })
+  const guide = new THREE.InstancedMesh(geometry, material, count)
+  const transform = new THREE.Object3D()
+  const dashWidth = pitch * 0.12
+  for (let index = 0; index < count; index++) {
+    const start = outline.getPointAt((index + (1 - dashRatio) / 2) / count)
+    const end = outline.getPointAt((index + (1 + dashRatio) / 2) / count)
+    transform.position.set((start.x + end.x) / 2, 0.028, -(start.y + end.y) / 2)
+    transform.scale.set(start.distanceTo(end), 1, dashWidth)
+    transform.rotation.y = Math.atan2(end.y - start.y, end.x - start.x)
+    transform.updateMatrix()
+    guide.setMatrixAt(index, transform.matrix)
+  }
+  guide.instanceMatrix.needsUpdate = true
+  guide.userData.ignorePick = true
+  guide.visible = false
+  return guide
+}
+
+function updateGuide(
+  guide: THREE.InstancedMesh<THREE.BoxGeometry, THREE.MeshBasicMaterial>,
+  visible: boolean,
+  deltaSeconds: number,
+  reducedMotion: boolean,
+) {
+  const goal = visible ? 0.94 : 0
+  if (guide.material.opacity === goal) return
+  const opacity = THREE.MathUtils.damp(guide.material.opacity, goal, visible ? 22 : 27, deltaSeconds)
+  guide.material.opacity = reducedMotion || Math.abs(opacity - goal) < 0.008 ? goal : opacity
+  guide.visible = guide.material.opacity > 0
+}
+
+function createTeamPlaque(name: string) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 512
+  canvas.height = 88
+  const context = canvas.getContext('2d')
+  if (context) {
+    context.fillStyle = '#17202a'
+    context.fillRect(0, 0, 512, 88)
+    context.strokeStyle = '#ac8651'
+    context.lineWidth = 3
+    context.strokeRect(4, 4, 504, 80)
+    context.fillStyle = '#f3dcb7'
+    context.font = '600 42px system-ui, sans-serif'
+    context.textAlign = 'center'
+    context.textBaseline = 'middle'
+    context.fillText(name, 256, 45, 455)
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false })
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(2.02, 0.347), material)
+  plaque.userData.ignorePick = true
+  return plaque
 }
